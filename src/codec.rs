@@ -89,6 +89,17 @@ impl NetValue {
         val: &SteelVal,
         codec: Option<&dyn CustomValueCodec>,
     ) -> Result<Self, String> {
+        Self::from_steel_inner(val, codec, 0)
+    }
+
+    fn from_steel_inner(
+        val: &SteelVal,
+        codec: Option<&dyn CustomValueCodec>,
+        depth: usize,
+    ) -> Result<Self, String> {
+        if depth > MAX_DECODE_DEPTH {
+            return Err("max encode nesting depth exceeded (possible cyclic value)".to_string());
+        }
         if let Some(hook) = codec {
             if let Some(res) = hook.try_from_steel(val) {
                 return res;
@@ -116,14 +127,14 @@ impl NetValue {
             SteelVal::ListV(list) => {
                 let mut out = Vec::with_capacity(list.len());
                 for item in list.iter() {
-                    out.push(Self::from_steel_with_codec(item, codec)?);
+                    out.push(Self::from_steel_inner(item, codec, depth + 1)?);
                 }
                 Ok(NetValue::List(out))
             }
             SteelVal::VectorV(vec) => {
                 let mut out = Vec::with_capacity(vec.len());
                 for item in vec.iter() {
-                    out.push(Self::from_steel_with_codec(item, codec)?);
+                    out.push(Self::from_steel_inner(item, codec, depth + 1)?);
                 }
                 Ok(NetValue::Vec(out))
             }
@@ -131,7 +142,7 @@ impl NetValue {
                 let guard = mv.get();
                 let mut out = Vec::with_capacity(guard.len());
                 for item in guard.iter() {
-                    out.push(Self::from_steel_with_codec(item, codec)?);
+                    out.push(Self::from_steel_inner(item, codec, depth + 1)?);
                 }
                 Ok(NetValue::Vec(out))
             }
@@ -139,8 +150,8 @@ impl NetValue {
                 let mut out = Vec::with_capacity(map.len());
                 for (k, v) in map.iter() {
                     out.push((
-                        Self::from_steel_with_codec(k, codec)?,
-                        Self::from_steel_with_codec(v, codec)?,
+                        Self::from_steel_inner(k, codec, depth + 1)?,
+                        Self::from_steel_inner(v, codec, depth + 1)?,
                     ));
                 }
                 Ok(NetValue::Map(out))
