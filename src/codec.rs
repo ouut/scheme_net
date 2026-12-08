@@ -48,9 +48,16 @@ impl NetValue {
             SteelVal::NumV(f) => Ok(NetValue::Float(*f)),
             SteelVal::StringV(s) => Ok(NetValue::String(s.to_string())),
             SteelVal::SymbolV(s) => Ok(NetValue::Symbol(s.to_string())),
-            SteelVal::ByteVector(_) => {
-                let bytes = Vec::<u8>::from_steelval(val)
-                    .map_err(|e| format!("failed to extract bytevector: {e}"))?;
+            SteelVal::ByteVector(bv) => {
+                let len = steel::primitives::bytevectors::bytes_length(bv);
+                let mut bytes = Vec::with_capacity(len);
+                for i in 0..len {
+                    match steel::primitives::bytevectors::bytes_ref(bv, i) {
+                        Ok(SteelVal::IntV(b)) => bytes.push(b as u8),
+                        Ok(other) => return Err(format!("unexpected byte value: {other:?}")),
+                        Err(e) => return Err(format!("failed to read bytevector[{i}]: {e}")),
+                    }
+                }
                 Ok(NetValue::Bytes(bytes))
             }
             SteelVal::ListV(list) => {

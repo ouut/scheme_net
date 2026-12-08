@@ -243,3 +243,94 @@ fn scheme_loopback_demo_runs_headless() {
         .compile_and_run_raw_program(script)
         .expect("loopback_demo/main.scm should pass all assertions");
 }
+
+fn run_example_script(name: &str, script: &'static str) {
+    let ctx = NetContext::new();
+    let mut engine = Engine::new();
+    register_into_engine(&mut engine, &ctx).unwrap();
+    engine
+        .compile_and_run_raw_program(script)
+        .unwrap_or_else(|e| panic!("example '{name}' failed: {e}"));
+    ctx.close_all();
+}
+
+#[test]
+fn example_01_channels_and_broadcast() {
+    run_example_script(
+        "01_channels_and_broadcast",
+        include_str!("../examples/01_channels_and_broadcast/main.scm"),
+    );
+}
+
+#[test]
+fn example_02_codec_types_roundtrip() {
+    run_example_script(
+        "02_codec_types_roundtrip",
+        include_str!("../examples/02_codec_types_roundtrip/main.scm"),
+    );
+}
+
+#[test]
+fn example_03_entity_sync_full_lifecycle() {
+    run_example_script(
+        "03_entity_sync_full_lifecycle",
+        include_str!("../examples/03_entity_sync_full_lifecycle/main.scm"),
+    );
+}
+
+#[test]
+fn example_04_kick_disconnect_and_stats() {
+    run_example_script(
+        "04_kick_disconnect_and_stats",
+        include_str!("../examples/04_kick_disconnect_and_stats/main.scm"),
+    );
+}
+
+#[test]
+fn example_05_idempotent_slots_and_hot_reload() {
+    run_example_script(
+        "05_idempotent_slots_and_hot_reload",
+        include_str!("../examples/05_idempotent_slots_and_hot_reload/main.scm"),
+    );
+}
+
+#[test]
+fn example_06_rpc_request_response() {
+    run_example_script(
+        "06_rpc_request_response",
+        include_str!("../examples/06_rpc_request_response/main.scm"),
+    );
+}
+
+#[test]
+fn example_07_multiplayer_arena_sim() {
+    use steel::rvals::SteelVal;
+
+    let ctx = NetContext::new();
+    let mut engine = Engine::new();
+    register_into_engine(&mut engine, &ctx).unwrap();
+    engine
+        .compile_and_run_raw_program(include_str!(
+            "../examples/07_multiplayer_arena_sim/main.scm"
+        ))
+        .expect("07_multiplayer_arena_sim failed to load");
+    engine
+        .call_function_by_name_with_args("init", vec![])
+        .expect("init failed");
+
+    let mut stopped = false;
+    for _ in 0..120 {
+        let res = engine
+            .call_function_by_name_with_args("update", vec![SteelVal::NumV(1.0 / 60.0)])
+            .expect("update failed");
+        if matches!(res, SteelVal::SymbolV(ref s) if s.as_str() == "stop")
+            || matches!(res, SteelVal::BoolV(false))
+        {
+            stopped = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    ctx.close_all();
+    assert!(stopped, "07_multiplayer_arena_sim should stop cleanly");
+}

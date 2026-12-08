@@ -35,6 +35,25 @@ cargo run -- examples/headless_client --tick-hz 30 --max-ticks 90
 
 ---
 
+## 示例项目全览（10 个零图形依赖示例，覆盖全部 API）
+
+任意单进程示例均可直接运行：`cargo run -- examples/<示例目录名>`
+
+| 示例目录 | 主题 | 覆盖的核心 API |
+| :--- | :--- | :--- |
+| `examples/01_channels_and_broadcast` | 三通道消息与路由 | `net-server-start!`、`net-client-connect!`、`net-poll!`、`net-clients`、`net-events`、`net-event-*`、`net-client-send!`（`'reliable`/`'reliable-unordered`/`'unreliable`）、`net-send!`、`net-broadcast!`、`net-broadcast-except!`、`net-recv`、`net-msg-*` |
+| `examples/02_codec_types_roundtrip` | 全类型二进制编解码往返 | `bool`、正负整数、浮点、UTF-8 中文字符串、符号、嵌套 `list`/`vector`/`hash`、`bytes`（`ByteVector`）网络往返校验 |
+| `examples/03_entity_sync_full_lifecycle` | 实体属性表完整同步生命周期 | `net-entity-set!`、`net-entity-set-fast!`、`net-entity-remove-attr!`、`net-entity-remove!`、`net-entity-get`/`get-or`、`net-entity-has?`、`net-entities`、`net-entity-attrs`、`net-sync-events`、`net-sync-event-*`、新人全量快照 |
+| `examples/04_kick_disconnect_and_stats` | 踢人断开、原因与网络统计 | `net-disconnect!`、`net-event-reason`、`net-stats`（RTT/丢包/带宽/在线数）、`net-has-slot?`、`net-close!`、`net-close-all!` |
+| `examples/05_idempotent_slots_and_hot_reload` | 命名槽位幂等复用与热重载 | 同名槽位热重载不断线复用、符号/字符串槽位名、切换目标地址自动重连、`net-local-addr` |
+| `examples/06_rpc_request_response` | RPC 请求-响应模式 | 基于 `'reliable` Topic 实现带关联 ID 的 `RemoteFunction` 商店购买请求-响应 |
+| `examples/07_multiplayer_arena_sim` | 3 人权威竞技场实战模拟 | `(init)` / `(update dt)` 固定 Tick 循环、3 玩家高频移动 + 技能攻击 + 权威扣血重生 + 全服击杀播报 + 实时 `net-stats` |
+| `examples/loopback_demo` | 综合回环快速体验 | 单进程启动服务端 + 双客户端，一站式体验连接、消息、增量同步、新人快照与实体销毁 |
+| `examples/headless_server` | 独立无头权威服务端 | 双进程联机服务端模板，支持 `--tick-hz` 固定帧率运行 |
+| `examples/headless_client` | 独立无头客户端 | 双进程联机客户端模板，支持 `--max-ticks` 自动退出 |
+
+---
+
 ## 集成到 `scheme_3d`
 
 在 `scheme_3d`（或自定义宿主）的 `Cargo.toml` 中引入 `scheme_net`（关闭默认 `cli` feature，不引入 `clap`）：
