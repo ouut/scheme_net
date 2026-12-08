@@ -7,7 +7,7 @@ license = "MIT OR Apache-2.0"
 
 [features]
 default = ["cli"]
-cli = ["dep:clap"]
+cli = ["dep:clap", "dep:notify", "dep:ctrlc"]
 
 [dependencies]
 renet = "2.0"
@@ -16,6 +16,8 @@ steel-core = "0.8.3"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 renet_netcode = "2.0"
 clap = { version = "4", features = ["derive"], optional = true }
+notify = { version = "6", optional = true }
+ctrlc = { version = "3", optional = true }
 
 [[bin]]
 name = "scheme_net"

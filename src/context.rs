@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
-use crate::codec::NetValue;
+use steel::rvals::SteelVal;
+
+use crate::codec::{CustomValueCodec, NetValue};
 use crate::protocol::NetChannel;
 use crate::sync::SyncEvent;
 
@@ -386,6 +388,7 @@ use wasm_stub::NetContextInner;
 #[derive(Clone, Default)]
 pub struct NetContext {
     inner: Arc<Mutex<NetContextInner>>,
+    codec: Arc<Mutex<Option<Arc<dyn CustomValueCodec>>>>,
 }
 
 impl NetContext {
@@ -400,7 +403,40 @@ impl NetContext {
                 protocol_id,
                 slots: HashMap::new(),
             })),
+            codec: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Attach a `CustomValueCodec` hook (builder style) for engine-specific `SteelVal` types.
+    pub fn with_custom_codec(self, codec: Arc<dyn CustomValueCodec>) -> Self {
+        self.set_custom_codec(codec);
+        self
+    }
+
+    /// Set or replace the optional `CustomValueCodec` hook at runtime.
+    pub fn set_custom_codec(&self, codec: Arc<dyn CustomValueCodec>) {
+        let mut guard = self.codec.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(codec);
+    }
+
+    /// Return the currently registered `CustomValueCodec`, if any.
+    pub fn custom_codec(&self) -> Option<Arc<dyn CustomValueCodec>> {
+        self.codec
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Convert a `SteelVal` into a `NetValue`, consulting the registered `CustomValueCodec` if present.
+    pub fn steel_to_net(&self, val: &SteelVal) -> Result<NetValue, String> {
+        let hook = self.custom_codec();
+        NetValue::from_steel_with_codec(val, hook.as_deref())
+    }
+
+    /// Convert a `NetValue` into a `SteelVal`, consulting the registered `CustomValueCodec` if present.
+    pub fn net_to_steel(&self, val: NetValue) -> steel::rvals::Result<SteelVal> {
+        let hook = self.custom_codec();
+        val.into_steel_with_codec(hook.as_deref())
     }
 
     #[cfg(not(target_arch = "wasm32"))]

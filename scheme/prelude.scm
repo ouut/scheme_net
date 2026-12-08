@@ -1,6 +1,19 @@
-;; scheme_net prelude - ergonomic helpers on top of the built-in "net" module.
+;; scheme_net prelude - standard Steel module exporting ergonomic helpers
+;; on top of the built-in "net" module.
 
 (require-builtin net)
+
+(provide net-event-kind
+         net-event-client-id
+         net-event-reason
+         net-msg-sender
+         net-msg-channel
+         net-msg-topic
+         net-msg-payload
+         net-sync-event-kind
+         net-sync-event-entity
+         net-sync-event-key
+         net-entity-get-or)
 
 ;; Event field accessors:
 ;;   '(connected client-id)

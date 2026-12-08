@@ -3,6 +3,7 @@ use steel::steel_vm::builtin::BuiltInModule;
 use crate::bindings;
 use crate::context::NetContext;
 
+pub const NET_PRELUDE_MODULE: &str = "scheme-net/prelude";
 pub const NET_PRELUDE_SCM: &str = include_str!("../scheme/prelude.scm");
 
 /// Build the `"net"` BuiltInModule for Steel Scheme.

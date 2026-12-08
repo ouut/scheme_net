@@ -5,7 +5,7 @@ use steel::rvals::{IntoSteelVal, Result, SteelString, SteelVal};
 use steel::steel_vm::builtin::BuiltInModule;
 use steel::steel_vm::register_fn::RegisterFn;
 
-use crate::codec::{steel_to_f64, steel_to_key, steel_to_u64, NetValue};
+use crate::codec::{steel_to_f32, steel_to_f64, steel_to_key, steel_to_u64, NetPacked, NetValue};
 use crate::context::{NetContext, NetEvent, NetMessage};
 use crate::protocol::NetChannel;
 use crate::sync::SyncEvent;
@@ -38,16 +38,25 @@ fn event_to_steel(ev: NetEvent) -> SteelVal {
     }
 }
 
-fn message_to_steel(msg: NetMessage) -> Result<SteelVal> {
+fn message_to_steel(ctx: &NetContext, msg: NetMessage) -> Result<SteelVal> {
     Ok(SteelVal::ListV(
         vec![
             SteelVal::IntV(msg.sender_id as isize),
             sym(msg.channel.symbol_name()),
             str_val(msg.topic),
-            msg.payload.into_steel()?,
+            ctx.net_to_steel(msg.payload)?,
         ]
         .into(),
     ))
+}
+
+fn pack_math_value(ctx: &NetContext, val: NetValue) -> Result<SteelVal> {
+    if let Some(hook) = ctx.custom_codec() {
+        if let Some(res) = hook.try_into_steel(&val) {
+            return res;
+        }
+    }
+    NetPacked(val).into_steelval()
 }
 
 fn sync_event_to_steel(ev: SyncEvent) -> SteelVal {
@@ -227,7 +236,7 @@ pub fn register(module: &mut BuiltInModule, ctx: &NetContext) {
             let msgs = ctx.drain_messages(&slot).map_err(net_err)?;
             let mut list = Vec::with_capacity(msgs.len());
             for m in msgs {
-                list.push(message_to_steel(m)?);
+                list.push(message_to_steel(&ctx, m)?);
             }
             Ok(SteelVal::ListV(list.into()))
         });
@@ -248,7 +257,7 @@ pub fn register(module: &mut BuiltInModule, ctx: &NetContext) {
                 let ch_name = steel_to_key(&channel)?;
                 let ch = NetChannel::from_name(&ch_name).map_err(net_err)?;
                 let topic = steel_to_key(&topic)?;
-                let payload = NetValue::from_steel(&payload).map_err(net_err)?;
+                let payload = ctx.steel_to_net(&payload).map_err(net_err)?;
                 ctx.server_send(&slot, client_id, ch, &topic, &payload)
                     .map_err(net_err)
             },
@@ -268,7 +277,7 @@ pub fn register(module: &mut BuiltInModule, ctx: &NetContext) {
                 let ch_name = steel_to_key(&channel)?;
                 let ch = NetChannel::from_name(&ch_name).map_err(net_err)?;
                 let topic = steel_to_key(&topic)?;
-                let payload = NetValue::from_steel(&payload).map_err(net_err)?;
+                let payload = ctx.steel_to_net(&payload).map_err(net_err)?;
                 ctx.server_broadcast(&slot, ch, &topic, &payload)
                     .map_err(net_err)
             },
@@ -290,7 +299,7 @@ pub fn register(module: &mut BuiltInModule, ctx: &NetContext) {
                 let ch_name = steel_to_key(&channel)?;
                 let ch = NetChannel::from_name(&ch_name).map_err(net_err)?;
                 let topic = steel_to_key(&topic)?;
-                let payload = NetValue::from_steel(&payload).map_err(net_err)?;
+                let payload = ctx.steel_to_net(&payload).map_err(net_err)?;
                 ctx.server_broadcast_except(&slot, except_id, ch, &topic, &payload)
                     .map_err(net_err)
             },
@@ -310,7 +319,7 @@ pub fn register(module: &mut BuiltInModule, ctx: &NetContext) {
                 let ch_name = steel_to_key(&channel)?;
                 let ch = NetChannel::from_name(&ch_name).map_err(net_err)?;
                 let topic = steel_to_key(&topic)?;
-                let payload = NetValue::from_steel(&payload).map_err(net_err)?;
+                let payload = ctx.steel_to_net(&payload).map_err(net_err)?;
                 ctx.client_send(&slot, ch, &topic, &payload)
                     .map_err(net_err)
             },
@@ -326,7 +335,7 @@ pub fn register(module: &mut BuiltInModule, ctx: &NetContext) {
                 let slot = steel_to_key(&slot)?;
                 let eid = steel_to_key(&eid)?;
                 let key = steel_to_key(&key)?;
-                let val = NetValue::from_steel(&val).map_err(net_err)?;
+                let val = ctx.steel_to_net(&val).map_err(net_err)?;
                 ctx.entity_set(&slot, eid, key, val, true).map_err(net_err)
             },
         );
@@ -340,7 +349,7 @@ pub fn register(module: &mut BuiltInModule, ctx: &NetContext) {
                 let slot = steel_to_key(&slot)?;
                 let eid = steel_to_key(&eid)?;
                 let key = steel_to_key(&key)?;
-                let val = NetValue::from_steel(&val).map_err(net_err)?;
+                let val = ctx.steel_to_net(&val).map_err(net_err)?;
                 ctx.entity_set(&slot, eid, key, val, false).map_err(net_err)
             },
         );
@@ -380,7 +389,7 @@ pub fn register(module: &mut BuiltInModule, ctx: &NetContext) {
                 let eid = steel_to_key(&eid)?;
                 let key = steel_to_key(&key)?;
                 match ctx.entity_get(&slot, &eid, &key).map_err(net_err)? {
-                    Some(v) => v.into_steel(),
+                    Some(v) => ctx.net_to_steel(v),
                     None => Ok(SteelVal::BoolV(false)),
                 }
             },
@@ -422,7 +431,7 @@ pub fn register(module: &mut BuiltInModule, ctx: &NetContext) {
                         let mut map: HashMap<SteelVal, SteelVal> =
                             HashMap::with_capacity(attrs.len());
                         for (k, v) in attrs {
-                            map.insert(str_val(k), v.into_steel()?);
+                            map.insert(str_val(k), ctx.net_to_steel(v)?);
                         }
                         map.into_steelval()
                     }
@@ -444,6 +453,66 @@ pub fn register(module: &mut BuiltInModule, ctx: &NetContext) {
                     .map(sync_event_to_steel)
                     .collect::<Vec<_>>();
                 Ok(SteelVal::ListV(list.into()))
+            },
+        );
+    }
+
+    // ---- Compact math value constructors (interoperable with scheme_3d custom codec) ----
+    {
+        let ctx = ctx.clone();
+        module.register_fn(
+            "net-vec2",
+            move |x: SteelVal, y: SteelVal| -> Result<SteelVal> {
+                pack_math_value(&ctx, NetValue::Vec2([steel_to_f32(&x)?, steel_to_f32(&y)?]))
+            },
+        );
+    }
+
+    {
+        let ctx = ctx.clone();
+        module.register_fn(
+            "net-vec3",
+            move |x: SteelVal, y: SteelVal, z: SteelVal| -> Result<SteelVal> {
+                pack_math_value(
+                    &ctx,
+                    NetValue::Vec3([steel_to_f32(&x)?, steel_to_f32(&y)?, steel_to_f32(&z)?]),
+                )
+            },
+        );
+    }
+
+    {
+        let ctx = ctx.clone();
+        module.register_fn(
+            "net-color",
+            move |r: SteelVal, g: SteelVal, b: SteelVal, a: SteelVal| -> Result<SteelVal> {
+                pack_math_value(
+                    &ctx,
+                    NetValue::Color([
+                        steel_to_f32(&r)?,
+                        steel_to_f32(&g)?,
+                        steel_to_f32(&b)?,
+                        steel_to_f32(&a)?,
+                    ]),
+                )
+            },
+        );
+    }
+
+    {
+        let ctx = ctx.clone();
+        module.register_fn(
+            "net-rect",
+            move |x: SteelVal, y: SteelVal, w: SteelVal, h: SteelVal| -> Result<SteelVal> {
+                pack_math_value(
+                    &ctx,
+                    NetValue::Rect([
+                        steel_to_f32(&x)?,
+                        steel_to_f32(&y)?,
+                        steel_to_f32(&w)?,
+                        steel_to_f32(&h)?,
+                    ]),
+                )
             },
         );
     }

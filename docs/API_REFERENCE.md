@@ -76,10 +76,38 @@
 
 ---
 
-## 4. 工具与命令行参数
+## 4. 紧凑数学类型与自定义类型 Hook（与 `scheme_3d` 互通）
 
-- `(net-sleep-ms ms)`：阻塞当前线程 `ms` 毫秒（用于无头测试脚本）。
-- 独立无头运行器 CLI：
+底层线协议内置 4 种紧凑 `f32` 数学 Tag（比普通 `f64` 列表/向量节省一半以上带宽）：
+- `NetValue::Vec2([f32; 2])`（8 bytes）
+- `NetValue::Vec3([f32; 3])`（12 bytes）
+- `NetValue::Color([f32; 4])`（16 bytes）
+- `NetValue::Rect([f32; 4])`（16 bytes）
+
+| 函数 | 参数 | 说明 |
+| :--- | :--- | :--- |
+| `net-vec2` | `(x y)` | 构造紧凑 `Vec2`（若宿主注册了 `CustomValueCodec` 则返回宿主原生类型如 `MqVec2`） |
+| `net-vec3` | `(x y z)` | 构造紧凑 `Vec3`（同上） |
+| `net-color` | `(r g b a)` | 构造紧凑 `Color`（同上） |
+| `net-rect` | `(x y w h)` | 构造紧凑 `Rect`（同上） |
+
+- **图形客户端**（如 `scheme_3d` / `scheme_engine`）：通过 `NetContext::with_custom_codec(...)` 注册 `CustomValueCodec`，可直接发送与接收原生 `MqVec2`/`MqVec3`/`MqColor`/`MqRect`。
+- **纯无头服务端**（不注册 hook）：收到上述 4 种 Tag 时自动解码为标准 Scheme 向量 `#(x y ...)`，发送时用 `(net-vec3 ...)` 等构造紧凑值，两端 100% 互通。
+
+---
+
+## 5. 多文件模块、热重载持久化与命令行参数
+
+- **子模块导入**：任意 `.scm` 子文件中写入：
+  ```scheme
+  (require-builtin net)
+  (require "scheme-net/prelude")
+  ```
+- **独立无头服务端跨热重载状态表**（仅在独立 `scheme_net` CLI 模式下注册，不与 `scheme_3d` 的 `PersistStore` 冲突）：
+  - `(state-get key default)` / `(state-try-get key)` / `(state-set! key val)` / `(state-has? key)` / `(state-remove! key)` / `(state-clear!)`
+- **生命周期回调**：`(init)`、`(on-reload)`（热重载时替代 `init` 调用）、`(update dt)`（返回 `#f` 或 `'stop` 退出）、`(on-shutdown)`（Ctrl+C / SIGTERM 优雅退出前调用）。
+- **工具**：`(net-sleep-ms ms)`。
+- **独立无头运行器 CLI**：
   ```text
   Usage: scheme_net [OPTIONS] <SCRIPT>
 
@@ -89,5 +117,7 @@
   Options:
         --tick-hz <TICK_HZ>      Fixed simulation tick rate in Hz when `(update dt)` is defined [default: 60]
         --max-ticks <MAX_TICKS>  Optional maximum number of ticks before exiting (0 = unlimited) [default: 0]
+        --watch                  Watch `.scm` files in the script directory and hot-reload without dropping connections
+        --real-dt                Pass actual elapsed frame delta time to `(update dt)` instead of fixed `1 / tick_hz`
     -h, --help                   Print help
   ```

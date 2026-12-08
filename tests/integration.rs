@@ -334,3 +334,190 @@ fn example_07_multiplayer_arena_sim() {
     ctx.close_all();
     assert!(stopped, "07_multiplayer_arena_sim should stop cleanly");
 }
+
+#[test]
+fn custom_value_codec_interops_with_headless_server() {
+    use std::sync::Arc;
+    use scheme_net::CustomValueCodec;
+    use steel::rvals::{AsRefSteelVal, Custom, IntoSteelVal, SteelVal};
+    use steel::steel_vm::builtin::BuiltInModule;
+    use steel::steel_vm::register_fn::RegisterFn;
+
+    #[derive(Clone, Debug, PartialEq)]
+    struct MockVec3(f32, f32, f32);
+    impl Custom for MockVec3 {}
+
+    #[derive(Clone, Debug, PartialEq)]
+    struct MockColor(f32, f32, f32, f32);
+    impl Custom for MockColor {}
+
+    struct MockEngineCodec;
+    impl CustomValueCodec for MockEngineCodec {
+        fn try_from_steel(&self, val: &SteelVal) -> Option<Result<NetValue, String>> {
+            if let Ok(v) = MockVec3::as_ref(val) {
+                return Some(Ok(NetValue::Vec3([v.0, v.1, v.2])));
+            }
+            if let Ok(c) = MockColor::as_ref(val) {
+                return Some(Ok(NetValue::Color([c.0, c.1, c.2, c.3])));
+            }
+            None
+        }
+
+        fn try_into_steel(&self, val: &NetValue) -> Option<steel::rvals::Result<SteelVal>> {
+            match val {
+                NetValue::Vec3([x, y, z]) => Some(MockVec3(*x, *y, *z).into_steelval()),
+                NetValue::Color([r, g, b, a]) => Some(MockColor(*r, *g, *b, *a).into_steelval()),
+                _ => None,
+            }
+        }
+    }
+
+    // Headless server context (NO custom codec)
+    let srv_ctx = NetContext::new();
+    srv_ctx.start_server("srv", "127.0.0.1:0", 8).unwrap();
+    let addr = srv_ctx.local_addr("srv").unwrap();
+
+    // Graphical client context (WITH MockEngineCodec, simulating scheme_3d)
+    let cli_ctx = NetContext::new().with_custom_codec(Arc::new(MockEngineCodec));
+    cli_ctx.connect_client("cli", &addr, 1).unwrap();
+
+    for _ in 0..200 {
+        srv_ctx.poll_all(0.016).unwrap();
+        cli_ctx.poll_all(0.016).unwrap();
+        if cli_ctx.is_connected("cli").unwrap() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(cli_ctx.is_connected("cli").unwrap());
+
+    // Build graphical client VM with mock vec3/color bindings
+    let mut cli_vm = Engine::new();
+    register_into_engine(&mut cli_vm, &cli_ctx).unwrap();
+    let mut gfx_mod = BuiltInModule::new("mock-gfx");
+    gfx_mod.register_fn("mock-vec3", |x: f64, y: f64, z: f64| {
+        MockVec3(x as f32, y as f32, z as f32)
+    });
+    gfx_mod.register_fn("mock-vec3-x", |v: &MockVec3| v.0 as f64);
+    gfx_mod.register_fn("mock-vec3-y", |v: &MockVec3| v.1 as f64);
+    gfx_mod.register_fn("mock-vec3-z", |v: &MockVec3| v.2 as f64);
+    gfx_mod.register_fn("mock-color", |r: f64, g: f64, b: f64, a: f64| {
+        MockColor(r as f32, g as f32, b as f32, a as f32)
+    });
+    cli_vm.register_module(gfx_mod);
+    cli_vm
+        .compile_and_run_raw_program(
+            r#"
+            (require-builtin mock-gfx)
+            ;; Client sends nested custom types directly
+            (net-client-send! "cli" 'reliable "spawn"
+                              (hash 'pos (mock-vec3 1.5 -2.0 3.25)
+                                    'col (mock-color 1.0 0.5 0.25 1.0)))
+            "#,
+        )
+        .unwrap();
+
+    // Build headless server VM (no graphics bindings, no custom codec)
+    let mut srv_vm = Engine::new();
+    register_into_engine(&mut srv_vm, &srv_ctx).unwrap();
+
+    for _ in 0..15 {
+        cli_ctx.poll_all(0.016).unwrap();
+        srv_ctx.poll_all(0.016).unwrap();
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    // Headless server receives client's MockVec3/MockColor as standard Scheme vectors,
+    // and replies via entity sync using compact (net-vec3 ...)
+    srv_vm
+        .compile_and_run_raw_program(
+            r#"
+            (define msgs (net-recv "srv"))
+            (when (not (= (length msgs) 1))
+              (error! "expected 1 spawn message on headless server"))
+            (define payload (net-msg-payload (car msgs)))
+            (define pos (hash-get payload 'pos))
+            (define col (hash-get payload 'col))
+            (when (not (= (vector-ref pos 0) 1.5)) (error! "pos.x mismatch"))
+            (when (not (= (vector-ref pos 1) -2.0)) (error! "pos.y mismatch"))
+            (when (not (= (vector-ref pos 2) 3.25)) (error! "pos.z mismatch"))
+            (when (not (= (vector-ref col 1) 0.5)) (error! "col.g mismatch"))
+
+            ;; Server writes compact net-vec3 into replicated entity table
+            (net-entity-set-fast! "srv" "hero" "pos" (net-vec3 9.0 8.0 7.0))
+            "#,
+        )
+        .unwrap();
+
+    for _ in 0..15 {
+        srv_ctx.poll_all(0.016).unwrap();
+        cli_ctx.poll_all(0.016).unwrap();
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    // Graphical client reads back MockVec3 directly via its CustomValueCodec!
+    cli_vm
+        .compile_and_run_raw_program(
+            r#"
+            (define p (net-entity-get "cli" "hero" "pos"))
+            (when (not (and (= (mock-vec3-x p) 9.0)
+                            (= (mock-vec3-y p) 8.0)
+                            (= (mock-vec3-z p) 7.0)))
+              (error! "client did not decode NetValue::Vec3 into MockVec3"))
+            "#,
+        )
+        .unwrap();
+
+    cli_ctx.close_all();
+    srv_ctx.close_all();
+}
+
+#[test]
+fn named_prelude_module_and_persist_store_work_across_submodules_and_reload() {
+    use scheme_net::{register_persist_into_engine, NetPersistStore};
+    use std::path::PathBuf;
+
+    let ctx = NetContext::new();
+    let persist = NetPersistStore::new();
+    let example_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("examples")
+        .join("08_modular_server");
+
+    // First VM: load modular server, run init and 3 ticks
+    {
+        let mut vm1 = Engine::new();
+        vm1.add_search_directory(example_dir.clone());
+        register_into_engine(&mut vm1, &ctx).unwrap();
+        register_persist_into_engine(&mut vm1, &persist, &ctx).unwrap();
+
+        let src = std::fs::read_to_string(example_dir.join("main.scm")).unwrap();
+        vm1.compile_and_run_raw_program_with_path(src, example_dir.join("main.scm"))
+            .unwrap();
+        vm1.call_function_by_name_with_args("init", vec![]).unwrap();
+        for _ in 0..3 {
+            vm1.call_function_by_name_with_args("update", vec![steel::rvals::SteelVal::NumV(0.016)])
+                .unwrap();
+        }
+    }
+
+    assert_eq!(persist.get("ticks"), Some(NetValue::Int(3)));
+
+    // Second VM (hot-reload): verify on-reload preserves ticks and continues incrementing
+    {
+        let mut vm2 = Engine::new();
+        vm2.add_search_directory(example_dir.clone());
+        register_into_engine(&mut vm2, &ctx).unwrap();
+        register_persist_into_engine(&mut vm2, &persist, &ctx).unwrap();
+
+        let src = std::fs::read_to_string(example_dir.join("main.scm")).unwrap();
+        vm2.compile_and_run_raw_program_with_path(src, example_dir.join("main.scm"))
+            .unwrap();
+        vm2.call_function_by_name_with_args("on-reload", vec![])
+            .unwrap();
+        vm2.call_function_by_name_with_args("update", vec![steel::rvals::SteelVal::NumV(0.016)])
+            .unwrap();
+    }
+
+    assert_eq!(persist.get("ticks"), Some(NetValue::Int(4)));
+    ctx.close_all();
+}

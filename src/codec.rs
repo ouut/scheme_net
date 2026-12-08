@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 
 use steel::rvals::{
-    FromSteelVal, IntoSteelVal, SteelByteVector, SteelString, SteelVal, SteelVector,
+    AsRefSteelVal, Custom, FromSteelVal, IntoSteelVal, SteelByteVector, SteelString, SteelVal,
+    SteelVector,
 };
 use steel::stop;
 
@@ -23,6 +24,30 @@ const TAG_BYTES: u8 = 0x07;
 const TAG_LIST: u8 = 0x08;
 const TAG_VEC: u8 = 0x09;
 const TAG_MAP: u8 = 0x0A;
+const TAG_VEC2: u8 = 0x0B;
+const TAG_VEC3: u8 = 0x0C;
+const TAG_COLOR: u8 = 0x0D;
+const TAG_RECT: u8 = 0x0E;
+
+/// Optional host hook for converting engine-specific custom `SteelVal` types
+/// (such as `MqVec2`, `MqVec3`, `MqColor`, `MqRect` in `scheme_3d`) directly
+/// to and from compact `NetValue` wire representations.
+pub trait CustomValueCodec: Send + Sync {
+    fn try_from_steel(&self, val: &SteelVal) -> Option<Result<NetValue, String>>;
+    fn try_into_steel(&self, val: &NetValue) -> Option<steel::rvals::Result<SteelVal>>;
+}
+
+/// Lightweight wrapper allowing headless servers (without `scheme_3d`) to construct
+/// and transmit compact `Vec2` / `Vec3` / `Color` / `Rect` wire values via
+/// `(net-vec2 ...)`, `(net-vec3 ...)`, `(net-color ...)`, `(net-rect ...)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NetPacked(pub NetValue);
+
+impl Custom for NetPacked {
+    fn fmt(&self) -> Option<std::result::Result<String, std::fmt::Error>> {
+        Some(Ok(format!("#<net-packed {:?}>", self.0)))
+    }
+}
 
 /// Serializable value representation shared between Steel Scheme and the binary wire codec.
 #[derive(Clone, Debug, PartialEq)]
@@ -37,10 +62,30 @@ pub enum NetValue {
     List(Vec<NetValue>),
     Vec(Vec<NetValue>),
     Map(Vec<(NetValue, NetValue)>),
+    /// Compact 2D float32 vector (8 bytes on the wire).
+    Vec2([f32; 2]),
+    /// Compact 3D float32 vector (12 bytes on the wire).
+    Vec3([f32; 3]),
+    /// Compact RGBA float32 color (16 bytes on the wire).
+    Color([f32; 4]),
+    /// Compact XYWH float32 rectangle (16 bytes on the wire).
+    Rect([f32; 4]),
 }
 
 impl NetValue {
     pub fn from_steel(val: &SteelVal) -> Result<Self, String> {
+        Self::from_steel_with_codec(val, None)
+    }
+
+    pub fn from_steel_with_codec(
+        val: &SteelVal,
+        codec: Option<&dyn CustomValueCodec>,
+    ) -> Result<Self, String> {
+        if let Some(hook) = codec {
+            if let Some(res) = hook.try_from_steel(val) {
+                return res;
+            }
+        }
         match val {
             SteelVal::Void => Ok(NetValue::Nil),
             SteelVal::BoolV(b) => Ok(NetValue::Bool(*b)),
@@ -63,14 +108,14 @@ impl NetValue {
             SteelVal::ListV(list) => {
                 let mut out = Vec::with_capacity(list.len());
                 for item in list.iter() {
-                    out.push(Self::from_steel(item)?);
+                    out.push(Self::from_steel_with_codec(item, codec)?);
                 }
                 Ok(NetValue::List(out))
             }
             SteelVal::VectorV(vec) => {
                 let mut out = Vec::with_capacity(vec.len());
                 for item in vec.iter() {
-                    out.push(Self::from_steel(item)?);
+                    out.push(Self::from_steel_with_codec(item, codec)?);
                 }
                 Ok(NetValue::Vec(out))
             }
@@ -78,22 +123,44 @@ impl NetValue {
                 let guard = mv.get();
                 let mut out = Vec::with_capacity(guard.len());
                 for item in guard.iter() {
-                    out.push(Self::from_steel(item)?);
+                    out.push(Self::from_steel_with_codec(item, codec)?);
                 }
                 Ok(NetValue::Vec(out))
             }
             SteelVal::HashMapV(map) => {
                 let mut out = Vec::with_capacity(map.len());
                 for (k, v) in map.iter() {
-                    out.push((Self::from_steel(k)?, Self::from_steel(v)?));
+                    out.push((
+                        Self::from_steel_with_codec(k, codec)?,
+                        Self::from_steel_with_codec(v, codec)?,
+                    ));
                 }
                 Ok(NetValue::Map(out))
+            }
+            SteelVal::Custom(_) => {
+                if let Ok(packed) = NetPacked::as_ref(val) {
+                    Ok(packed.0.clone())
+                } else {
+                    Err(format!("unsupported SteelVal for network codec: {val:?}"))
+                }
             }
             other => Err(format!("unsupported SteelVal for network codec: {other:?}")),
         }
     }
 
     pub fn into_steel(self) -> steel::rvals::Result<SteelVal> {
+        self.into_steel_with_codec(None)
+    }
+
+    pub fn into_steel_with_codec(
+        self,
+        codec: Option<&dyn CustomValueCodec>,
+    ) -> steel::rvals::Result<SteelVal> {
+        if let Some(hook) = codec {
+            if let Some(res) = hook.try_into_steel(&self) {
+                return res;
+            }
+        }
         match self {
             NetValue::Nil => Ok(SteelVal::Void),
             NetValue::Bool(b) => Ok(SteelVal::BoolV(b)),
@@ -105,14 +172,14 @@ impl NetValue {
             NetValue::List(items) => {
                 let mut out = Vec::with_capacity(items.len());
                 for item in items {
-                    out.push(item.into_steel()?);
+                    out.push(item.into_steel_with_codec(codec)?);
                 }
                 Ok(SteelVal::ListV(out.into()))
             }
             NetValue::Vec(items) => {
                 let mut out = Vec::with_capacity(items.len());
                 for item in items {
-                    out.push(item.into_steel()?);
+                    out.push(item.into_steel_with_codec(codec)?);
                 }
                 Ok(SteelVal::VectorV(SteelVector::from(steel::gc::Gc::new(
                     out.into_iter().collect(),
@@ -122,10 +189,19 @@ impl NetValue {
                 #[allow(clippy::mutable_key_type)]
                 let mut map: HashMap<SteelVal, SteelVal> = HashMap::with_capacity(entries.len());
                 for (k, v) in entries {
-                    map.insert(k.into_steel()?, v.into_steel()?);
+                    map.insert(
+                        k.into_steel_with_codec(codec)?,
+                        v.into_steel_with_codec(codec)?,
+                    );
                 }
                 map.into_steelval()
             }
+            // Fallback when no CustomValueCodec is registered (e.g. headless server):
+            // decode compact math tags into standard Scheme vectors #(x y ...).
+            NetValue::Vec2([x, y]) => f32_slice_to_steel_vector(&[x, y]),
+            NetValue::Vec3([x, y, z]) => f32_slice_to_steel_vector(&[x, y, z]),
+            NetValue::Color([r, g, b, a]) => f32_slice_to_steel_vector(&[r, g, b, a]),
+            NetValue::Rect([x, y, w, h]) => f32_slice_to_steel_vector(&[x, y, w, h]),
         }
     }
 
@@ -174,6 +250,30 @@ impl NetValue {
                 for (k, v) in entries {
                     k.encode(buf);
                     v.encode(buf);
+                }
+            }
+            NetValue::Vec2(v) => {
+                buf.push(TAG_VEC2);
+                for c in v {
+                    buf.extend_from_slice(&c.to_le_bytes());
+                }
+            }
+            NetValue::Vec3(v) => {
+                buf.push(TAG_VEC3);
+                for c in v {
+                    buf.extend_from_slice(&c.to_le_bytes());
+                }
+            }
+            NetValue::Color(v) => {
+                buf.push(TAG_COLOR);
+                for c in v {
+                    buf.extend_from_slice(&c.to_le_bytes());
+                }
+            }
+            NetValue::Rect(v) => {
+                buf.push(TAG_RECT);
+                for c in v {
+                    buf.extend_from_slice(&c.to_le_bytes());
                 }
             }
         }
@@ -241,9 +341,34 @@ impl NetValue {
                 }
                 Ok(NetValue::Map(entries))
             }
+            TAG_VEC2 => Ok(NetValue::Vec2([cursor.read_f32()?, cursor.read_f32()?])),
+            TAG_VEC3 => Ok(NetValue::Vec3([
+                cursor.read_f32()?,
+                cursor.read_f32()?,
+                cursor.read_f32()?,
+            ])),
+            TAG_COLOR => Ok(NetValue::Color([
+                cursor.read_f32()?,
+                cursor.read_f32()?,
+                cursor.read_f32()?,
+                cursor.read_f32()?,
+            ])),
+            TAG_RECT => Ok(NetValue::Rect([
+                cursor.read_f32()?,
+                cursor.read_f32()?,
+                cursor.read_f32()?,
+                cursor.read_f32()?,
+            ])),
             other => Err(format!("unknown NetValue tag: 0x{other:02x}")),
         }
     }
+}
+
+fn f32_slice_to_steel_vector(vals: &[f32]) -> steel::rvals::Result<SteelVal> {
+    let out: Vec<SteelVal> = vals.iter().map(|&v| SteelVal::NumV(v as f64)).collect();
+    Ok(SteelVal::VectorV(SteelVector::from(steel::gc::Gc::new(
+        out.into_iter().collect(),
+    ))))
 }
 
 /// Extract a string from either a Steel string or symbol (convenient for slot/topic/key names).
@@ -271,9 +396,15 @@ pub fn steel_to_f64(val: &SteelVal) -> steel::rvals::Result<f64> {
     }
 }
 
+pub fn steel_to_f32(val: &SteelVal) -> steel::rvals::Result<f32> {
+    Ok(steel_to_f64(val)? as f32)
+}
+
 impl FromSteelVal for NetValue {
     fn from_steelval(val: &SteelVal) -> steel::rvals::Result<Self> {
-        NetValue::from_steel(val).map_err(|e| steel::rerrs::SteelErr::new(steel::rerrs::ErrorKind::ConversionError, e))
+        NetValue::from_steel(val).map_err(|e| {
+            steel::rerrs::SteelErr::new(steel::rerrs::ErrorKind::ConversionError, e)
+        })
     }
 }
 
@@ -341,6 +472,12 @@ impl<'a> Cursor<'a> {
         let slice = &self.data[self.pos..self.pos + n];
         self.pos += n;
         Ok(slice)
+    }
+
+    pub fn read_f32(&mut self) -> Result<f32, String> {
+        let bytes = self.read_exact(4)?;
+        let arr: [u8; 4] = bytes.try_into().unwrap();
+        Ok(f32::from_le_bytes(arr))
     }
 
     pub fn read_varint_u64(&mut self) -> Result<u64, String> {
@@ -415,10 +552,35 @@ mod tests {
                     NetValue::Bytes(vec![1, 2, 3, 255]),
                 ]),
             ),
+            (NetValue::Symbol("v2".into()), NetValue::Vec2([1.0, -2.5])),
+            (
+                NetValue::Symbol("v3".into()),
+                NetValue::Vec3([3.0, 4.0, -5.5]),
+            ),
+            (
+                NetValue::Symbol("col".into()),
+                NetValue::Color([1.0, 0.5, 0.25, 1.0]),
+            ),
+            (
+                NetValue::Symbol("rect".into()),
+                NetValue::Rect([10.0, 20.0, 100.0, 50.0]),
+            ),
         ]);
 
         let bytes = val.to_bytes();
         let decoded = NetValue::decode(&bytes).expect("decode should succeed");
         assert_eq!(val, decoded);
+
+        // Verify compact wire sizes
+        assert_eq!(NetValue::Vec2([1.0, 2.0]).to_bytes().len(), 1 + 8);
+        assert_eq!(NetValue::Vec3([1.0, 2.0, 3.0]).to_bytes().len(), 1 + 12);
+        assert_eq!(
+            NetValue::Color([1.0, 1.0, 1.0, 1.0]).to_bytes().len(),
+            1 + 16
+        );
+        assert_eq!(
+            NetValue::Rect([0.0, 0.0, 10.0, 10.0]).to_bytes().len(),
+            1 + 16
+        );
     }
 }

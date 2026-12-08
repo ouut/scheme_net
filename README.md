@@ -35,7 +35,7 @@ cargo run -- examples/headless_client --tick-hz 30 --max-ticks 90
 
 ---
 
-## 示例项目全览（10 个零图形依赖示例，覆盖全部 API）
+## 示例项目全览（11 个零图形依赖示例，覆盖全部 API）
 
 任意单进程示例均可直接运行：`cargo run -- examples/<示例目录名>`
 
@@ -48,8 +48,9 @@ cargo run -- examples/headless_client --tick-hz 30 --max-ticks 90
 | `examples/05_idempotent_slots_and_hot_reload` | 命名槽位幂等复用与热重载 | 同名槽位热重载不断线复用、符号/字符串槽位名、切换目标地址自动重连、`net-local-addr` |
 | `examples/06_rpc_request_response` | RPC 请求-响应模式 | 基于 `'reliable` Topic 实现带关联 ID 的 `RemoteFunction` 商店购买请求-响应 |
 | `examples/07_multiplayer_arena_sim` | 3 人权威竞技场实战模拟 | `(init)` / `(update dt)` 固定 Tick 循环、3 玩家高频移动 + 技能攻击 + 权威扣血重生 + 全服击杀播报 + 实时 `net-stats` |
+| `examples/08_modular_server` | 多文件权威服务端 + 热重载 + 状态持久化 | 多文件 `require`、子模块 `(require "scheme-net/prelude")`、`net-vec3`/`net-color`、`state-get`/`state-set!`、`--watch` 热重载 `(on-reload)` 与优雅退出 `(on-shutdown)` |
 | `examples/loopback_demo` | 综合回环快速体验 | 单进程启动服务端 + 双客户端，一站式体验连接、消息、增量同步、新人快照与实体销毁 |
-| `examples/headless_server` | 独立无头权威服务端 | 双进程联机服务端模板，支持 `--tick-hz` 固定帧率运行 |
+| `examples/headless_server` | 独立无头权威服务端 | 双进程联机服务端模板，支持 `--tick-hz` / `--watch` 运行 |
 | `examples/headless_client` | 独立无头客户端 | 双进程联机客户端模板，支持 `--max-ticks` 自动退出 |
 
 ---
