@@ -49,9 +49,10 @@ jobs:
         if: matrix.clippy
         run: cargo clippy --target ${{ matrix.target }} --all-targets -- -D warnings
 
-      - name: Check compilation (default & library-only)
+      - name: Check compilation (default, headless-runner, and library-only)
         run: |
           cargo check --target ${{ matrix.target }} --all-targets
+          cargo check --target ${{ matrix.target }} --no-default-features --features headless-runner
           cargo check --target ${{ matrix.target }} --no-default-features
 
       - name: Run unit & integration tests

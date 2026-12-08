@@ -544,3 +544,20 @@ fn named_prelude_module_and_persist_store_work_across_submodules_and_reload() {
     assert_eq!(persist.get("ticks"), Some(NetValue::Int(4)));
     ctx.close_all();
 }
+
+#[test]
+fn runner_run_headless_library_api() {
+    use scheme_net::{run_headless, HeadlessConfig};
+    use std::path::PathBuf;
+
+    let mut cfg = HeadlessConfig::new(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("examples")
+            .join("08_modular_server"),
+    );
+    cfg.tick_hz = 120;
+    cfg.max_ticks = 5;
+    cfg.log_prefix = "scheme_engine".to_string();
+
+    run_headless(cfg).expect("run_headless should exit cleanly after max_ticks");
+}

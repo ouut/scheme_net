@@ -7,7 +7,8 @@ license = "MIT OR Apache-2.0"
 
 [features]
 default = ["cli"]
-cli = ["dep:clap", "dep:notify", "dep:ctrlc"]
+headless-runner = ["dep:notify", "dep:ctrlc"]
+cli = ["headless-runner", "dep:clap"]
 
 [dependencies]
 renet = "2.0"

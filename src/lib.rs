@@ -1,9 +1,13 @@
+pub use steel;
+
 pub mod bindings;
 pub mod codec;
 pub mod context;
 pub mod module;
 pub mod persist;
 pub mod protocol;
+#[cfg(all(feature = "headless-runner", not(target_arch = "wasm32")))]
+pub mod runner;
 pub mod sync;
 
 pub use codec::{CustomValueCodec, NetPacked, NetValue};
@@ -16,6 +20,8 @@ pub use protocol::{
     default_connection_config, NetChannel, CH_RELIABLE_ORDERED, CH_RELIABLE_UNORDERED,
     CH_SYNC_RELIABLE, CH_SYNC_UNRELIABLE, CH_UNRELIABLE, DEFAULT_PROTOCOL_ID,
 };
+#[cfg(all(feature = "headless-runner", not(target_arch = "wasm32")))]
+pub use runner::{run_headless, run_headless_with_context, HeadlessConfig};
 pub use sync::{ClientSyncWorld, ServerSyncWorld, SyncEvent, SyncPacket};
 
 use steel::steel_vm::engine::Engine;
