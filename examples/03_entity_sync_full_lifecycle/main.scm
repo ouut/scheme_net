@@ -34,12 +34,14 @@
 ;; Pre-create entities before clients connect
 (net-entity-set! srv "e1" "kind" "npc")
 (net-entity-set! srv "e1" "hp" 100)
+(net-entity-set! srv "e1" "alive" #f)
 (net-entity-set! srv "e1" "buff" "shield")
 (net-entity-set-fast! srv "e1" "pos" (vector 1.0 2.0 3.0))
 
-;; Verify server-side inspection APIs
+;; Verify server-side inspection APIs (including stored #f vs missing key)
 (assert-true (net-entity-has? srv "e1") "server has e1")
 (assert-true (equal? (net-entities srv) (list "e1")) "server entity list")
+(assert-true (equal? (net-entity-get-or srv "e1" "alive" #t) #f) "get-or preserves stored #f")
 (assert-true (equal? (net-entity-get-or srv "e1" "missing-key" 'fallback) 'fallback) "get-or fallback")
 
 ;; Client 1 joins and receives full snapshot

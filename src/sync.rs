@@ -145,8 +145,10 @@ impl ServerSyncWorld {
         }
         entry.insert(key.clone(), val);
 
-        // If entity was previously marked removed in the same tick, cancel removal.
-        self.removed_entities.remove(&eid);
+        // If this attr was previously marked removed in the same tick, cancel attr removal.
+        // Note: intentionally keep `eid` in `removed_entities` if the entity was removed earlier
+        // in the same tick; the client applies `removed_entities` before `upserts`, ensuring a
+        // clean reset of all stale attributes on same-tick entity recreation.
         if let Some(rem) = self.removed_attrs.get_mut(&eid) {
             rem.remove(&key);
         }
@@ -352,6 +354,12 @@ impl ClientSyncWorld {
                 removed_attrs,
                 removed_entities,
             } => {
+                // Apply entity removals first so same-tick remove + recreate starts from a clean slate.
+                for eid in removed_entities {
+                    if self.entities.remove(&eid).is_some() {
+                        self.events.push(SyncEvent::EntityRemoved(eid));
+                    }
+                }
                 for (eid, attrs) in upserts {
                     let is_new = !self.entities.contains_key(&eid);
                     let entry = self.entities.entry(eid.clone()).or_default();
@@ -370,11 +378,6 @@ impl ClientSyncWorld {
                                 self.events.push(SyncEvent::AttrRemoved(eid.clone(), k));
                             }
                         }
-                    }
-                }
-                for eid in removed_entities {
-                    if self.entities.remove(&eid).is_some() {
-                        self.events.push(SyncEvent::EntityRemoved(eid));
                     }
                 }
             }
@@ -440,5 +443,34 @@ mod tests {
         c2.apply_packet(&snap).unwrap();
         assert_eq!(c2.get_attr("p1", "hp"), Some(&NetValue::Int(100)));
         assert!(c2.has_entity("p1"));
+    }
+
+    #[test]
+    fn same_tick_remove_and_recreate_clears_stale_attrs() {
+        let mut server = ServerSyncWorld::new();
+        server.set_attr("e1".into(), "hp".into(), NetValue::Int(100), true);
+        server.set_attr(
+            "e1".into(),
+            "buff".into(),
+            NetValue::String("shield".into()),
+            true,
+        );
+        let (init_rel, _) = server.take_dirty_packets();
+
+        let mut client = ClientSyncWorld::new();
+        client.apply_packet(&init_rel.unwrap()).unwrap();
+        assert_eq!(
+            client.get_attr("e1", "buff"),
+            Some(&NetValue::String("shield".into()))
+        );
+
+        // Same tick: remove entity e1 and recreate it with only hp=50 (no buff)
+        server.remove_entity("e1");
+        server.set_attr("e1".into(), "hp".into(), NetValue::Int(50), true);
+        let (recreate_rel, _) = server.take_dirty_packets();
+
+        client.apply_packet(&recreate_rel.unwrap()).unwrap();
+        assert_eq!(client.get_attr("e1", "hp"), Some(&NetValue::Int(50)));
+        assert_eq!(client.get_attr("e1", "buff"), None);
     }
 }

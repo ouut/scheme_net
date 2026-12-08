@@ -93,6 +93,9 @@ fn build_engine(
         .map_err(|e| format!("script error: {e}"))?;
 
     if is_reload {
+        if engine.extract_value("update").is_err() {
+            return Err("reloaded script does not define (update dt)".to_string());
+        }
         if engine.extract_value("on-reload").is_ok() {
             engine
                 .call_function_by_name_with_args("on-reload", vec![])

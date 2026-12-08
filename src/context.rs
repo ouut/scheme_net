@@ -1,4 +1,6 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use steel::rvals::SteelVal;
@@ -143,24 +145,13 @@ mod native {
                 .update(dt, &mut self.server)
                 .map_err(|e| format!("server transport update failed: {e}"))?;
 
-            // 1. Flush pending dirty deltas BEFORE sending full snapshots to newly joined clients,
-            //    so existing clients get the delta and new clients get the up-to-date full snapshot.
-            let (rel_delta, unrel_delta) = self.sync.take_dirty_packets();
-            if let Some(bytes) = rel_delta {
-                self.server.broadcast_message(CH_SYNC_RELIABLE, bytes);
-            }
-            if let Some(bytes) = unrel_delta {
-                self.server.broadcast_message(CH_SYNC_UNRELIABLE, bytes);
-            }
-
-            // 2. Handle connection lifecycle events.
+            // 1. Handle connection lifecycle events and collect newly connected clients.
+            let mut newly_connected = Vec::new();
             while let Some(ev) = self.server.get_event() {
                 match ev {
                     ServerEvent::ClientConnected { client_id } => {
                         self.events.push(NetEvent::Connected { client_id });
-                        let snapshot = self.sync.build_full_snapshot();
-                        self.server
-                            .send_message(client_id, CH_SYNC_RELIABLE, snapshot);
+                        newly_connected.push(client_id);
                     }
                     ServerEvent::ClientDisconnected { client_id, reason } => {
                         self.events.push(NetEvent::Disconnected {
@@ -168,6 +159,34 @@ mod native {
                             reason: reason.to_string(),
                         });
                     }
+                }
+            }
+
+            // 2. Send dirty deltas only to existing clients (skip newly connected ones who will
+            //    immediately receive the up-to-date FullSnapshot below, avoiding duplicate events).
+            let (rel_delta, unrel_delta) = self.sync.take_dirty_packets();
+            if rel_delta.is_some() || unrel_delta.is_some() {
+                let all_clients = self.server.clients_id();
+                for cid in all_clients {
+                    if newly_connected.contains(&cid) {
+                        continue;
+                    }
+                    if let Some(ref bytes) = rel_delta {
+                        self.server.send_message(cid, CH_SYNC_RELIABLE, bytes.clone());
+                    }
+                    if let Some(ref bytes) = unrel_delta {
+                        self.server
+                            .send_message(cid, CH_SYNC_UNRELIABLE, bytes.clone());
+                    }
+                }
+            }
+
+            // 3. Send FullSnapshot to newly connected clients.
+            if !newly_connected.is_empty() {
+                let snapshot = self.sync.build_full_snapshot();
+                for cid in newly_connected {
+                    self.server
+                        .send_message(cid, CH_SYNC_RELIABLE, snapshot.clone());
                 }
             }
 

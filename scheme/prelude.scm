@@ -38,8 +38,5 @@
 (define (net-sync-event-kind ev) (car ev))
 (define (net-sync-event-entity ev) (if (> (length ev) 1) (cadr ev) #f))
 (define (net-sync-event-key ev) (if (> (length ev) 2) (caddr ev) #f))
-
-;; Convenience: get entity attribute with a fallback default value.
-(define (net-entity-get-or slot eid key default)
-  (let ([v (net-entity-get slot eid key)])
-    (if (equal? v #f) default v)))
+;; Note: `net-entity-get-or` is provided natively by the `"net"` builtin module
+;; and re-exported here for backwards compatibility.

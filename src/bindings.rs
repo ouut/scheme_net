@@ -402,6 +402,26 @@ pub fn register(module: &mut BuiltInModule, ctx: &NetContext) {
     {
         let ctx = ctx.clone();
         module.register_fn(
+            "net-entity-get-or",
+            move |slot: SteelVal,
+                  eid: SteelVal,
+                  key: SteelVal,
+                  default: SteelVal|
+                  -> Result<SteelVal> {
+                let slot = steel_to_key(&slot)?;
+                let eid = steel_to_key(&eid)?;
+                let key = steel_to_key(&key)?;
+                match ctx.entity_get(&slot, &eid, &key).map_err(net_err)? {
+                    Some(v) => ctx.net_to_steel(v),
+                    None => Ok(default),
+                }
+            },
+        );
+    }
+
+    {
+        let ctx = ctx.clone();
+        module.register_fn(
             "net-entity-has?",
             move |slot: SteelVal, eid: SteelVal| -> Result<bool> {
                 let slot = steel_to_key(&slot)?;
