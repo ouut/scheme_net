@@ -427,8 +427,8 @@ fn custom_value_codec_interops_with_headless_server() {
         thread::sleep(Duration::from_millis(5));
     }
 
-    // Headless server receives client's MockVec3/MockColor as standard Scheme vectors,
-    // and replies via entity sync using compact (net-vec3 ...)
+    // Headless server receives client's MockVec3/MockColor as NetPacked (preserving TAG_VEC3/TAG_COLOR),
+    // inspects components via accessors & net-unpack, and forwards `pos` & `col` untouched!
     srv_vm
         .compile_and_run_raw_program(
             r#"
@@ -438,13 +438,22 @@ fn custom_value_codec_interops_with_headless_server() {
             (define payload (net-msg-payload (car msgs)))
             (define pos (hash-get payload 'pos))
             (define col (hash-get payload 'col))
-            (when (not (= (vector-ref pos 0) 1.5)) (error! "pos.x mismatch"))
-            (when (not (= (vector-ref pos 1) -2.0)) (error! "pos.y mismatch"))
-            (when (not (= (vector-ref pos 2) 3.25)) (error! "pos.z mismatch"))
-            (when (not (= (vector-ref col 1) 0.5)) (error! "col.g mismatch"))
 
-            ;; Server writes compact net-vec3 into replicated entity table
-            (net-entity-set-fast! "srv" "hero" "pos" (net-vec3 9.0 8.0 7.0))
+            ;; Verify kind, component accessors, net-unpack, and equality_hint
+            (when (not (equal? (net-packed-kind pos) 'vec3)) (error! "pos kind should be 'vec3"))
+            (when (not (equal? (net-packed-kind col) 'color)) (error! "col kind should be 'color"))
+            (when (not (= (net-vec3-x pos) 1.5)) (error! "pos.x mismatch"))
+            (when (not (= (net-vec3-y pos) -2.0)) (error! "pos.y mismatch"))
+            (when (not (= (net-vec3-z pos) 3.25)) (error! "pos.z mismatch"))
+            (when (not (= (net-color-g col) 0.5)) (error! "col.g mismatch"))
+            (when (not (equal? pos (net-vec3 1.5 -2.0 3.25))) (error! "NetPacked equality_hint failed"))
+            (define unpacked-col (net-unpack col))
+            (when (not (= (vector-ref unpacked-col 2) 0.25)) (error! "unpacked col.b mismatch"))
+
+            ;; Forward `pos` directly without repacking — must keep TAG_VEC3 on the wire!
+            (net-entity-set-fast! "srv" "hero" "pos" pos)
+            ;; Also write a server-constructed compact vec3
+            (net-entity-set-fast! "srv" "hero" "target" (net-vec3 9.0 8.0 7.0))
             "#,
         )
         .unwrap();
@@ -455,15 +464,20 @@ fn custom_value_codec_interops_with_headless_server() {
         thread::sleep(Duration::from_millis(5));
     }
 
-    // Graphical client reads back MockVec3 directly via its CustomValueCodec!
+    // Graphical client reads back BOTH forwarded `pos` and server-created `target` as native MockVec3!
     cli_vm
         .compile_and_run_raw_program(
             r#"
             (define p (net-entity-get "cli" "hero" "pos"))
-            (when (not (and (= (mock-vec3-x p) 9.0)
-                            (= (mock-vec3-y p) 8.0)
-                            (= (mock-vec3-z p) 7.0)))
-              (error! "client did not decode NetValue::Vec3 into MockVec3"))
+            (when (not (and (= (mock-vec3-x p) 1.5)
+                            (= (mock-vec3-y p) -2.0)
+                            (= (mock-vec3-z p) 3.25)))
+              (error! "forwarded pos did not stay MockVec3!"))
+            (define t (net-entity-get "cli" "hero" "target"))
+            (when (not (and (= (mock-vec3-x t) 9.0)
+                            (= (mock-vec3-y t) 8.0)
+                            (= (mock-vec3-z t) 7.0)))
+              (error! "server-created target did not decode into MockVec3"))
             "#,
         )
         .unwrap();
@@ -489,6 +503,15 @@ fn named_prelude_module_and_persist_store_work_across_submodules_and_reload() {
         vm1.add_search_directory(example_dir.clone());
         register_into_engine(&mut vm1, &ctx).unwrap();
         register_persist_into_engine(&mut vm1, &persist, &ctx).unwrap();
+
+        // Verify state-set! returns the stored value (matching scheme_3d PersistStore)
+        vm1.compile_and_run_raw_program(
+            r#"
+            (define ret (state-set! 'check-return 42))
+            (when (not (= ret 42)) (error! "state-set! should return stored value"))
+            "#,
+        )
+        .unwrap();
 
         let src = std::fs::read_to_string(example_dir.join("main.scm")).unwrap();
         vm1.compile_and_run_raw_program_with_path(src, example_dir.join("main.scm"))

@@ -47,6 +47,14 @@ impl Custom for NetPacked {
     fn fmt(&self) -> Option<std::result::Result<String, std::fmt::Error>> {
         Some(Ok(format!("#<net-packed {:?}>", self.0)))
     }
+
+    fn equality_hint(&self, other: &dyn steel::rvals::CustomType) -> bool {
+        other
+            .as_any_ref()
+            .downcast_ref::<NetPacked>()
+            .map(|rhs| self.0 == rhs.0)
+            .unwrap_or(false)
+    }
 }
 
 /// Serializable value representation shared between Steel Scheme and the binary wire codec.
@@ -196,12 +204,12 @@ impl NetValue {
                 }
                 map.into_steelval()
             }
-            // Fallback when no CustomValueCodec is registered (e.g. headless server):
-            // decode compact math tags into standard Scheme vectors #(x y ...).
-            NetValue::Vec2([x, y]) => f32_slice_to_steel_vector(&[x, y]),
-            NetValue::Vec3([x, y, z]) => f32_slice_to_steel_vector(&[x, y, z]),
-            NetValue::Color([r, g, b, a]) => f32_slice_to_steel_vector(&[r, g, b, a]),
-            NetValue::Rect([x, y, w, h]) => f32_slice_to_steel_vector(&[x, y, w, h]),
+            // When no CustomValueCodec is registered (e.g. headless server),
+            // keep compact math tags wrapped in `NetPacked` so forwarding them
+            // preserves TAG_VEC2 / TAG_VEC3 / TAG_COLOR / TAG_RECT on the wire.
+            NetValue::Vec2(_) | NetValue::Vec3(_) | NetValue::Color(_) | NetValue::Rect(_) => {
+                NetPacked(self).into_steelval()
+            }
         }
     }
 
@@ -364,7 +372,7 @@ impl NetValue {
     }
 }
 
-fn f32_slice_to_steel_vector(vals: &[f32]) -> steel::rvals::Result<SteelVal> {
+pub(crate) fn f32_slice_to_steel_vector(vals: &[f32]) -> steel::rvals::Result<SteelVal> {
     let out: Vec<SteelVal> = vals.iter().map(|&v| SteelVal::NumV(v as f64)).collect();
     Ok(SteelVal::VectorV(SteelVector::from(steel::gc::Gc::new(
         out.into_iter().collect(),

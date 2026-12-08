@@ -268,6 +268,9 @@ fn main() {
                         eprintln!("[scheme_net] (update) error: {msg}");
                         last_update_err = Some(msg);
                     }
+                    // Keep Renet heartbeats alive so connected clients do not time out
+                    // while the developer fixes the script bug and triggers hot-reload.
+                    let _ = ctx.poll_all(dt);
                 } else {
                     eprintln!("[scheme_net] (update) error: {msg}");
                     ctx.close_all();

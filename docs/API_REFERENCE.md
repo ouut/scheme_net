@@ -90,9 +90,12 @@
 | `net-vec3` | `(x y z)` | 构造紧凑 `Vec3`（同上） |
 | `net-color` | `(r g b a)` | 构造紧凑 `Color`（同上） |
 | `net-rect` | `(x y w h)` | 构造紧凑 `Rect`（同上） |
+| `net-unpack` | `(val)` | 将 `Vec2`/`Vec3`/`Color`/`Rect`（`NetPacked` 或宿主自定义类型）解包为标准 Scheme 向量 `#(x y ...)` |
+| `net-packed-kind` | `(val)` | 返回 `'vec2` / `'vec3` / `'color` / `'rect` / `#f` |
+| `net-vec2-x/y`、`net-vec3-x/y/z`、`net-color-r/g/b/a`、`net-rect-x/y/w/h` | `(val)` | 直接读取对应 `f32` 分量（无头端与图形端通用） |
 
 - **图形客户端**（如 `scheme_3d` / `scheme_engine`）：通过 `NetContext::with_custom_codec(...)` 注册 `CustomValueCodec`，可直接发送与接收原生 `MqVec2`/`MqVec3`/`MqColor`/`MqRect`。
-- **纯无头服务端**（不注册 hook）：收到上述 4 种 Tag 时自动解码为标准 Scheme 向量 `#(x y ...)`，发送时用 `(net-vec3 ...)` 等构造紧凑值，两端 100% 互通。
+- **纯无头服务端**（不注册 hook）：收到上述 4 种 Tag 时保持为 `NetPacked`（支持 `equal?` 比较），**直接透传给 `net-entity-set-fast!` / `net-broadcast!` 时 100% 保留原始紧凑 Tag** 不会退化成普通向量；需要读取分量运算时使用 `net-vec3-x/y/z` 或 `net-unpack`。
 
 ---
 

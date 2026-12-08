@@ -5,7 +5,10 @@ use steel::rvals::{IntoSteelVal, Result, SteelString, SteelVal};
 use steel::steel_vm::builtin::BuiltInModule;
 use steel::steel_vm::register_fn::RegisterFn;
 
-use crate::codec::{steel_to_f32, steel_to_f64, steel_to_key, steel_to_u64, NetPacked, NetValue};
+use crate::codec::{
+    f32_slice_to_steel_vector, steel_to_f32, steel_to_f64, steel_to_key, steel_to_u64, NetPacked,
+    NetValue,
+};
 use crate::context::{NetContext, NetEvent, NetMessage};
 use crate::protocol::NetChannel;
 use crate::sync::SyncEvent;
@@ -515,6 +518,95 @@ pub fn register(module: &mut BuiltInModule, ctx: &NetContext) {
                 )
             },
         );
+    }
+
+    {
+        let ctx = ctx.clone();
+        module.register_fn("net-unpack", move |val: SteelVal| -> Result<SteelVal> {
+            match ctx.steel_to_net(&val).map_err(net_err)? {
+                NetValue::Vec2(v) => f32_slice_to_steel_vector(&v),
+                NetValue::Vec3(v) => f32_slice_to_steel_vector(&v),
+                NetValue::Color(v) => f32_slice_to_steel_vector(&v),
+                NetValue::Rect(v) => f32_slice_to_steel_vector(&v),
+                other => Err(net_err(format!(
+                    "net-unpack expected vec2/vec3/color/rect value, got: {other:?}"
+                ))),
+            }
+        });
+    }
+
+    {
+        let ctx = ctx.clone();
+        module.register_fn(
+            "net-packed-kind",
+            move |val: SteelVal| -> Result<SteelVal> {
+                match ctx.steel_to_net(&val) {
+                    Ok(NetValue::Vec2(_)) => Ok(sym("vec2")),
+                    Ok(NetValue::Vec3(_)) => Ok(sym("vec3")),
+                    Ok(NetValue::Color(_)) => Ok(sym("color")),
+                    Ok(NetValue::Rect(_)) => Ok(sym("rect")),
+                    _ => Ok(SteelVal::BoolV(false)),
+                }
+            },
+        );
+    }
+
+    // Vec2 accessors
+    for (name, idx) in [("net-vec2-x", 0usize), ("net-vec2-y", 1)] {
+        let ctx = ctx.clone();
+        module.register_fn(name, move |val: SteelVal| -> Result<f64> {
+            match ctx.steel_to_net(&val).map_err(net_err)? {
+                NetValue::Vec2(v) => Ok(v[idx] as f64),
+                other => Err(net_err(format!("{name} expected vec2, got: {other:?}"))),
+            }
+        });
+    }
+
+    // Vec3 accessors
+    for (name, idx) in [
+        ("net-vec3-x", 0usize),
+        ("net-vec3-y", 1),
+        ("net-vec3-z", 2),
+    ] {
+        let ctx = ctx.clone();
+        module.register_fn(name, move |val: SteelVal| -> Result<f64> {
+            match ctx.steel_to_net(&val).map_err(net_err)? {
+                NetValue::Vec3(v) => Ok(v[idx] as f64),
+                other => Err(net_err(format!("{name} expected vec3, got: {other:?}"))),
+            }
+        });
+    }
+
+    // Color accessors
+    for (name, idx) in [
+        ("net-color-r", 0usize),
+        ("net-color-g", 1),
+        ("net-color-b", 2),
+        ("net-color-a", 3),
+    ] {
+        let ctx = ctx.clone();
+        module.register_fn(name, move |val: SteelVal| -> Result<f64> {
+            match ctx.steel_to_net(&val).map_err(net_err)? {
+                NetValue::Color(v) => Ok(v[idx] as f64),
+                other => Err(net_err(format!("{name} expected color, got: {other:?}"))),
+            }
+        });
+    }
+
+    // Rect accessors
+    for (name, idx) in [
+        ("net-rect-x", 0usize),
+        ("net-rect-y", 1),
+        ("net-rect-w", 2),
+        ("net-rect-h", 3),
+    ] {
+        let ctx = ctx.clone();
+        module.register_fn(name, move |val: SteelVal| -> Result<f64> {
+            match ctx.steel_to_net(&val).map_err(net_err)? {
+                NetValue::Rect(v) => Ok(v[idx] as f64),
+                other => Err(net_err(format!("{name} expected rect, got: {other:?}"))),
+            }
+        });
     }
 
     // ---- Utility ----

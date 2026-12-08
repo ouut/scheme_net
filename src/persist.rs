@@ -97,13 +97,13 @@ pub fn build_persist_module(store: &NetPersistStore, ctx: &NetContext) -> BuiltI
         let ctx = ctx.clone();
         module.register_fn(
             "state-set!",
-            move |key: SteelVal, val: SteelVal| -> Result<()> {
+            move |key: SteelVal, val: SteelVal| -> Result<SteelVal> {
                 let key = steel_to_key(&key)?;
                 let net_val = ctx
                     .steel_to_net(&val)
                     .map_err(|e| SteelErr::new(ErrorKind::Generic, e))?;
                 store.set(key, net_val);
-                Ok(())
+                Ok(val)
             },
         );
     }
