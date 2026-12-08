@@ -1,0 +1,23 @@
+[package]
+name = "scheme_net"
+version = "0.1.0"
+edition = "2021"
+description = "Renet-based multiplayer networking and state replication bindings for Steel Scheme (standalone and scheme_3d compatible)"
+license = "MIT OR Apache-2.0"
+
+[features]
+default = ["cli"]
+cli = ["dep:clap"]
+
+[dependencies]
+renet = "2.0"
+steel-core = "0.8.3"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+renet_netcode = "2.0"
+clap = { version = "4", features = ["derive"], optional = true }
+
+[[bin]]
+name = "scheme_net"
+path = "src/main.rs"
+required-features = ["cli"]
